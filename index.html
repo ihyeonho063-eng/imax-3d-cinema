@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>IMAX 3D Cinema WebGL</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030409;color:#fff;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+.panel{pointer-events:auto;background:rgba(7,10,18,.82);backdrop-filter:blur(16px);border:1px solid #30394e;border-radius:15px;box-shadow:0 12px 50px #0008}
+#top{position:absolute;top:12px;left:12px;right:12px;padding:9px 11px;display:flex;gap:8px;align-items:center}
+.logo{font-weight:900;letter-spacing:.5px}.spacer{flex:1}
+button,input{font:inherit}button{border:1px solid #364159;background:#151b29;color:#fff;border-radius:9px;padding:8px 11px}button:active{transform:scale(.98)}button.active{background:#276aa9;border-color:#65b4ff}
+#left{position:absolute;left:12px;bottom:12px;width:min(390px,calc(100% - 24px));padding:12px}
+#left h3{margin:0 0 8px}.row{display:flex;gap:7px;margin:7px 0}.row>*{flex:1;min-width:0}
+input{background:#080c14;color:white;border:1px solid #364159;border-radius:9px;padding:9px;width:100%}
+.small{font-size:12px;color:#a9b3c8;line-height:1.45}
+#status{font-size:13px;color:#dbe7ff;margin:7px 0}
+#player{position:absolute;right:12px;bottom:12px;width:min(57vw,960px);aspect-ratio:16/9;display:none;overflow:hidden}
+#player video,#player iframe{width:100%;height:100%;border:0;background:#000;object-fit:contain}
+#close{position:absolute;right:7px;top:7px;z-index:2;padding:3px 8px}
+#cross{position:absolute;left:50%;top:50%;width:12px;height:12px;transform:translate(-50%,-50%);border:1px solid #fff8;border-radius:50%;pointer-events:none}
+@media(max-width:720px){
+ #top{flex-wrap:wrap}.logo{width:100%}.spacer{display:none}
+ #player{left:8px;right:8px;bottom:210px;width:auto}
+ #left{bottom:8px}
+}
+</style>
+</head>
+<body>
+<div id="hud">
+ <div id="top" class="panel">
+  <div class="logo">IMAX 3D CINEMA</div>
+  <div class="spacer"></div>
+  <button id="imax" class="active">IMAX</button>
+  <button id="normal">일반관</button>
+  <button id="overview">전체 보기</button>
+ </div>
+
+ <div id="left" class="panel">
+  <h3>💺 좌석 선택</h3>
+  <div class="row">
+   <input id="seat" placeholder="예: A01-01">
+   <button id="goto">이동</button>
+  </div>
+  <div id="status">마우스/터치로 3D 영화관을 둘러보세요.</div>
+  <div class="row">
+   <button id="preset">🎬 프리셋</button>
+   <button id="mp4">MP4</button>
+   <button id="youtube">YouTube</button>
+  </div>
+  <div id="media" style="display:none">
+   <input id="url" placeholder="MP4 URL 또는 YouTube URL">
+   <div class="row">
+    <input id="file" type="file" accept="video/*">
+    <button id="play">재생</button>
+   </div>
+  </div>
+  <div class="small">
+   PC: WASD 이동 · 마우스 드래그 시점 · 휠 줌 · 좌석 클릭<br>
+   모바일: 화면 드래그 · 좌석 터치 · 핀치 줌
+  </div>
+ </div>
+
+ <div id="cross"></div>
+
+ <div id="player" class="panel">
+  <button id="close">×</button>
+  <video id="video" controls playsinline></video>
+  <iframe id="yt" style="display:none" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+ </div>
+</div>
+
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js";
+import {OrbitControls} from "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/controls/OrbitControls.js";
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x02040a);
+scene.fog=new THREE.Fog(0x02040a,130,520);
+
+const camera=new THREE.PerspectiveCamera(66,innerWidth/innerHeight,.1,700);
+camera.position.set(0,7,175);
+
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:"high-performance"});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+document.body.insertBefore(renderer.domElement,document.body.firstChild);
+
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true; controls.dampingFactor=.075;
+controls.minDistance=2; controls.maxDistance=190;
+controls.maxPolarAngle=Math.PI*.49;
+controls.target.set(0,13,-30);
+
+// Lighting
+scene.add(new THREE.HemisphereLight(0x9db8ff,0x0a0b11,1.8));
+const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(0,90,110);scene.add(key);
+const aisleLights=[];
+for(let x=-90;x<=90;x+=18){
+ const l=new THREE.PointLight(0x4b8fff,1.3,45,2);l.position.set(x,3,70);scene.add(l);aisleLights.push(l);
+}
+
+// Floor, ceiling, walls
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(420,420),new THREE.MeshStandardMaterial({color:0x10131c,roughness:.9}));
+floor.rotation.x=-Math.PI/2;scene.add(floor);
+const ceiling=new THREE.Mesh(new THREE.PlaneGeometry(420,420),new THREE.MeshStandardMaterial({color:0x070910,roughness:1}));
+ceiling.rotation.x=Math.PI/2;ceiling.position.y=52;scene.add(ceiling);
+
+function wall(x,y,z,sx,sy,sz){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),new THREE.MeshStandardMaterial({color:0x0b0e17,roughness:.9}));
+ m.position.set(x,y,z);scene.add(m);
+}
+wall(-112,26,45,4,52,270);wall(112,26,45,4,52,270);wall(0,26,185,224,52,4);
+
+// Stage and giant curved-looking screen
+const screenGroup=new THREE.Group();scene.add(screenGroup);
+const frame=new THREE.Mesh(new THREE.BoxGeometry(166,65,4),new THREE.MeshStandardMaterial({color:0x05070c,roughness:.45}));
+frame.position.set(0,36,-30);screenGroup.add(frame);
+
+const screen=new THREE.Mesh(new THREE.PlaneGeometry(156,55),new THREE.MeshBasicMaterial({color:0x274c75}));
+screen.position.set(0,36,-32.2);screenGroup.add(screen);
+
+const glow=new THREE.PointLight(0x287cff,5,120,2);glow.position.set(0,36,-25);scene.add(glow);
+
+// Screen content plane with subtle cinema-like gradient
+const screenMat=new THREE.MeshBasicMaterial({color:0x16385f,transparent:true,opacity:.72});
+const inner=new THREE.Mesh(new THREE.PlaneGeometry(150,49),screenMat);
+inner.position.set(0,36,-32.4);scene.add(inner);
+
+// stairs / aisles
+for(let x=-100;x<=100;x+=20){
+ const aisle=new THREE.Mesh(new THREE.BoxGeometry(2,.16,270),new THREE.MeshStandardMaterial({color:0x242a38}));
+ aisle.position.set(x,.1,70);scene.add(aisle);
+ for(let z=-15;z<185;z+=10){
+  const lamp=new THREE.Mesh(new THREE.SphereGeometry(.16,8,8),new THREE.MeshBasicMaterial({color:0x5ba7ff}));
+  lamp.position.set(x+(x<100?1:-1),.25,z);scene.add(lamp);
+ }
+}
+
+// 10,000 real 3D seat models via InstancedMesh
+const rows=100,cols=100,total=rows*cols;
+const seatGeo=new THREE.BoxGeometry(1.5,1.0,1.5);
+seatGeo.translate(0,.5,0);
+const seatMat=new THREE.MeshStandardMaterial({color:0x252b3a,roughness:.82});
+const seats=new THREE.InstancedMesh(seatGeo,seatMat,total);
+seats.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(total*3),3);
+seats.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(seats);
+
+const dummy=new THREE.Object3D(), pos=[];
+const normalColor=new THREE.Color(0x252b3a), selectedColor=new THREE.Color(0x58b0ff);
+for(let r=0;r<rows;r++){
+ const z=155-r*1.92;
+ const y=.25+r*.075;
+ for(let c=0;c<cols;c++){
+  const x=(c-(cols-1)/2)*1.98;
+  dummy.position.set(x,y,z);dummy.rotation.set(0,0,0);dummy.updateMatrix();
+  const i=r*cols+c;seats.setMatrixAt(i,dummy.matrix);seats.setColorAt(i,normalColor);
+  pos.push(new THREE.Vector3(x,y,z));
+ }
+}
+seats.instanceMatrix.needsUpdate=true;seats.instanceColor.needsUpdate=true;
+
+// selected seat highlight
+const marker=new THREE.Mesh(new THREE.RingGeometry(.8,1.05,32),new THREE.MeshBasicMaterial({color:0x58b0ff,side:THREE.DoubleSide}));
+marker.rotation.x=-Math.PI/2;marker.visible=false;scene.add(marker);
+let selected=-1;
+
+function seatLabel(id){
+ const r=Math.floor(id/cols)+1,c=id%cols+1;
+ const letter=String.fromCharCode(64+Math.ceil(r/26));
+ const rr=((r-1)%26)+1;
+ return `${letter}${String(rr).padStart(2,"0")}-${String(c).padStart(2,"0")}`;
+}
+function selectSeat(id){
+ if(id<0||id>=total)return;
+ if(selected>=0)seats.setColorAt(selected,normalColor);
+ selected=id;seats.setColorAt(selected,selectedColor);seats.instanceColor.needsUpdate=true;
+ const p=pos[id];marker.position.set(p.x,.06,p.z);marker.visible=true;
+ document.querySelector("#status").textContent=`선택: ${seatLabel(id)} · 이 좌석에서 보는 시점으로 이동`;
+ camera.position.lerp(new THREE.Vector3(p.x,p.y+3.0,p.z+1.1),.9);
+ controls.target.set(p.x*.1,22,-24);
+}
+function seatId(s){
+ const m=s.trim().toUpperCase().match(/^(?:[A-Z])?(\d+)[- ](\d+)$/);
+ if(!m)return -1;const r=+m[1]-1,c=+m[2]-1;
+ return r>=0&&r<rows&&c>=0&&c<cols?r*cols+c:-1;
+}
+document.querySelector("#goto").onclick=()=>{const id=seatId(document.querySelector("#seat").value);id>=0?selectSeat(id):alert("예: A01-01 또는 12-34");};
+
+const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+function click(e){
+ const rect=renderer.domElement.getBoundingClientRect();
+ pointer.x=((e.clientX-rect.left)/rect.width)*2-1;
+ pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;
+ ray.setFromCamera(pointer,camera);
+ const hit=ray.intersectObject(seats)[0];
+ if(hit?.instanceId!==undefined)selectSeat(hit.instanceId);
+}
+renderer.domElement.addEventListener("pointerup",click);
+
+function mode(imax){
+ document.querySelector("#imax").classList.toggle("active",imax);
+ document.querySelector("#normal").classList.toggle("active",!imax);
+ camera.fov=imax?52:66;camera.updateProjectionMatrix();
+ frame.scale.set(imax?1.08:.82,imax?1.08:.82,1);
+ inner.scale.set(imax?1.08:.82,imax?1.08:.82,1);
+}
+document.querySelector("#imax").onclick=()=>mode(true);
+document.querySelector("#normal").onclick=()=>mode(false);
+document.querySelector("#overview").onclick=()=>{
+ camera.position.set(0,8,175);controls.target.set(0,16,-28);marker.visible=false;selected=-1;
+ document.querySelector("#status").textContent="전체 영화관 보기";
+};
+
+// WASD navigation
+const keys={};
+addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+function move(){
+ const speed=keys.shift?1.0:.42;
+ const dir=new THREE.Vector3();camera.getWorldDirection(dir);dir.y=0;dir.normalize();
+ const side=new THREE.Vector3().crossVectors(dir,camera.up).normalize();
+ if(keys.w)camera.position.addScaledVector(dir,speed);
+ if(keys.s)camera.position.addScaledVector(dir,-speed);
+ if(keys.a)camera.position.addScaledVector(side,-speed);
+ if(keys.d)camera.position.addScaledVector(side,speed);
+ controls.target.copy(camera.position).addScaledVector(dir,20);
+}
+
+// Media
+const player=document.querySelector("#player"),video=document.querySelector("#video"),yt=document.querySelector("#yt");
+function open(){player.style.display="block"}
+function mp4(u){yt.style.display="none";video.style.display="block";video.src=u;open();video.play().catch(()=>{})}
+function ytid(u){try{const x=new URL(u);if(x.hostname.includes("youtu.be"))return x.pathname.slice(1);return x.searchParams.get("v")||x.pathname.split("/").pop()}catch{return""}}
+function youtube(u){const id=ytid(u);if(!id)return alert("YouTube URL을 확인해주세요.");video.pause();video.style.display="none";yt.style.display="block";yt.src=`https://www.youtube.com/embed/${id}?autoplay=1&rel=0`;open()}
+document.querySelector("#preset").onclick=()=>mp4("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4");
+document.querySelector("#mp4").onclick=()=>document.querySelector("#media").style.display="block";
+document.querySelector("#youtube").onclick=()=>document.querySelector("#media").style.display="block";
+document.querySelector("#play").onclick=()=>{
+ const f=document.querySelector("#file").files[0],u=document.querySelector("#url").value.trim();
+ if(f)mp4(URL.createObjectURL(f));else if(u.includes("youtu"))youtube(u);else if(u)mp4(u);else alert("영상 URL 또는 파일을 선택하세요.");
+};
+document.querySelector("#close").onclick=()=>{player.style.display="none";video.pause();yt.src=""};
+
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+selectSeat(49*cols+49);mode(true);
+
+function animate(){
+ requestAnimationFrame(animate);move();controls.update();
+ renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
